@@ -1,0 +1,12 @@
+[project]
+name = "ert-downloader"
+version = "0.1.0"
+description = "Download videos from Greek television websites"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "beautifulsoup4>=4.10.0",
+    "pathvalidate>=2.5.0",
+    "requests>=2.26.0",
+    "urllib3>=1.26.7",
+]
