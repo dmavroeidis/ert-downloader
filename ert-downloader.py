@@ -15,6 +15,8 @@ if __name__ == "__main__":
         m3u8_downloader.Downloader(stream_data).download()
     elif "alphatv.gr" in url:
         alpha_downloader.AlphaDownloader(url).download()
+    elif url.lower() in ("alpha-hbbtv", "alpha-hybrid", "digea") or "smart-tv-data.com" in url:
+        alpha_downloader.AlphaHbbtvDownloader(url).download()
     elif "star.gr" in url:
         extractor = star_extractor.StarExtractor(url)
         stream_data = extractor.obtain_data()

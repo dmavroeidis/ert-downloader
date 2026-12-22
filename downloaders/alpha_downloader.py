@@ -323,3 +323,239 @@ class AlphaDownloader:
                 self._download_file(title, download_url)
         else:
             self._download_file(self.title, self.download_url)
+
+
+ALPHA_HBBTV_BASE_URL = "http://alpha.smart-tv-data.com"
+ALPHA_HBBTV_HOME_URL = ALPHA_HBBTV_BASE_URL + "/json/v2/home.json"
+ALPHA_HBBTV_SHOW_URL_TEMPLATE = ALPHA_HBBTV_BASE_URL + "/json/v2/shows/{}.json"
+ALPHA_HBBTV_MOVIE_SECTIONS = {"ΕΛΛΗΝΙΚΕΣ ΤΑΙΝΙΕΣ", "BOX OFFICE", "ON DEMAND"}
+
+
+class AlphaHbbtvDownloader(AlphaDownloader):
+    def __init__(self, url=ALPHA_HBBTV_BASE_URL):
+        self.session = requests.Session()
+        self.session.headers.update(DEFAULT_HEADERS)
+        self.url = url
+        self.download_url = None
+        self.title = None
+        self.selected_episodes = []
+
+        if self._is_direct_show_json_url(url):
+            show_data = self._fetch_json(url)
+            self._prepare_show(show_data)
+        else:
+            shows = self._collect_shows()
+            if not shows:
+                raise ValueError(
+                    "No shows found in Alpha HbbTV catalog: {}".format(
+                        ALPHA_HBBTV_HOME_URL
+                    )
+                )
+            selected_show = self.select_show(shows)
+            if selected_show.get("video_url"):
+                self.title = self._sanitize_title(selected_show["title"])
+                self.download_url = selected_show["video_url"]
+            elif "episodes" in selected_show:
+                self._prepare_show(selected_show)
+            else:
+                show_data = self._fetch_json(selected_show["show_url"])
+                self._prepare_show(show_data, fallback_title=selected_show["title"])
+
+    def _is_direct_show_json_url(self, url):
+        parsed = urlparse(url)
+        return parsed.scheme in ("http", "https") and parsed.path.endswith(".json") and "/shows/" in parsed.path
+
+    def _fetch_json(self, url):
+        response = self.session.get(url, timeout=30)
+        response.raise_for_status()
+        return response.json()
+
+    def _extract_video_url(self, item):
+        if not isinstance(item, dict):
+            return None
+
+        for key in ("orig_url", "mp4"):
+            candidate = item.get(key)
+            if isinstance(candidate, str):
+                candidate = candidate.strip()
+                if candidate.startswith(("http://", "https://")):
+                    return candidate
+
+        video = item.get("video")
+        if isinstance(video, str) and item.get("exist", True):
+            video = video.strip()
+            if video.startswith(("http://", "https://")):
+                return video
+
+        return None
+
+    def _format_hbbtv_episode_title(self, show_title, ep_title):
+        show_title = (show_title or "").strip()
+        ep_title = (ep_title or "").strip()
+        ep_title = re.sub(r"\s*[–—]\s*", " - ", ep_title)
+
+        if not ep_title:
+            return self._sanitize_title(show_title)
+        if not show_title or ep_title.lower().startswith(show_title.lower()):
+            return self._sanitize_title(ep_title)
+        return self._sanitize_title("{} - {}".format(show_title, ep_title))
+
+    def _collect_shows(self):
+        data = self._fetch_json(ALPHA_HBBTV_HOME_URL)
+        shows = []
+        seen_keys = set()
+
+        for elem in data.get("elems", []):
+            if not isinstance(elem, dict):
+                continue
+
+            section_shows = elem.get("shows")
+            if isinstance(section_shows, list) and section_shows:
+                section_name = (
+                    elem.get("section") or elem.get("title") or "Άλλα"
+                ).strip()
+                for show in section_shows:
+                    if not isinstance(show, dict):
+                        continue
+                    title = (show.get("title") or "").strip()
+                    if not title:
+                        continue
+                    key = show.get("key")
+                    dedupe_key = ("show", key) if key else ("show_title", section_name, title)
+                    if dedupe_key in seen_keys:
+                        continue
+                    seen_keys.add(dedupe_key)
+
+                    direct_url = self._extract_video_url(show)
+                    if direct_url:
+                        shows.append(
+                            {
+                                "title": title,
+                                "section": section_name,
+                                "video_url": direct_url,
+                                "is_movie": True,
+                            }
+                        )
+                    elif key:
+                        shows.append(
+                            {
+                                "title": title,
+                                "section": section_name,
+                                "key": key,
+                                "show_url": ALPHA_HBBTV_SHOW_URL_TEMPLATE.format(key),
+                                "is_movie": False,
+                            }
+                        )
+                continue
+
+            inline_episodes = elem.get("episodes")
+            if isinstance(inline_episodes, list) and inline_episodes:
+                section_title = (
+                    elem.get("title") or elem.get("section") or "Άλλα"
+                ).strip()
+                if section_title.upper() in ALPHA_HBBTV_MOVIE_SECTIONS:
+                    for item in inline_episodes:
+                        video_url = self._extract_video_url(item)
+                        title = (item.get("title") or "").strip()
+                        if not video_url or not title:
+                            continue
+                        dedupe_key = ("movie", item.get("key") or video_url)
+                        if dedupe_key in seen_keys:
+                            continue
+                        seen_keys.add(dedupe_key)
+                        shows.append(
+                            {
+                                "title": title,
+                                "section": section_title,
+                                "video_url": video_url,
+                                "is_movie": True,
+                            }
+                        )
+                else:
+                    playable = [
+                        ep for ep in inline_episodes if self._extract_video_url(ep)
+                    ]
+                    if playable:
+                        dedupe_key = ("inline", section_title)
+                        if dedupe_key not in seen_keys:
+                            seen_keys.add(dedupe_key)
+                            shows.append(
+                                {
+                                    "title": section_title,
+                                    "section": "Άλλα",
+                                    "episodes": playable,
+                                    "is_movie": False,
+                                }
+                            )
+
+        return shows
+
+    def select_show(self, shows):
+        current_section = None
+        for idx, show in enumerate(shows):
+            section = show.get("section")
+            if section and section != current_section:
+                if current_section is not None:
+                    print()
+                print(section)
+                current_section = section
+
+            status = ""
+            if show.get("is_movie"):
+                filename = self._get_output_filename(self._sanitize_title(show["title"]))
+                if self._is_file_downloaded(filename):
+                    status = " [downloaded]"
+            print("  [{}] {}{}".format(idx, show["title"], status))
+
+        while True:
+            raw = input(
+                "\nΔιαλέξτε Εκπομπή/Ταινία | Select Show/Movie (0-{}): ".format(
+                    len(shows) - 1
+                )
+            )
+            try:
+                idx = int(raw.strip())
+                if 0 <= idx < len(shows):
+                    return shows[idx]
+            except ValueError:
+                pass
+            print("Μη έγκυρη επιλογή | Invalid selection. Try again.")
+
+    def _prepare_show(self, show_data, fallback_title=None):
+        show_title = (show_data.get("title") or fallback_title or "alphatv_video").strip()
+
+        raw_episodes = show_data.get("episodes") or show_data.get("excerpts") or []
+        episodes = []
+        for ep in raw_episodes:
+            video_url = self._extract_video_url(ep)
+            if not video_url:
+                continue
+            ep_title = self._format_hbbtv_episode_title(show_title, ep.get("title"))
+            episodes.append((ep_title, video_url))
+
+        if not episodes:
+            direct_url = self._extract_video_url(show_data)
+            if direct_url:
+                self.title = self._sanitize_title(show_title)
+                self.download_url = direct_url
+                return
+            raise ValueError(
+                "No downloadable episodes found for show: {}".format(show_title)
+            )
+
+        if len(episodes) == 1:
+            self.title, self.download_url = episodes[0]
+            return
+
+        print("\n{}".format(show_title))
+        self.selected_episodes = self.select_episodes(episodes)
+        if len(self.selected_episodes) == 1:
+            self.title, self.download_url = self.selected_episodes[0]
+            self.selected_episodes = []
+
+    def download(self):
+        if self.selected_episodes:
+            for title, download_url in self.selected_episodes:
+                self._download_file(self._sanitize_title(title), download_url)
+        else:
+            self._download_file(self.title, self.download_url)

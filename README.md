@@ -7,6 +7,7 @@ ert-downloader
  - [x] ertflix.gr
  - [x] archive.ert.gr
  - [x] alphatv.gr
+ - [x] Alpha HbbTV / Digea (`alpha-hbbtv`, `digea`, `http://alpha.smart-tv-data.com/`)
  - [ ] skai.gr
  - [x] megatv.com
  - [x] star.gr
@@ -20,6 +21,7 @@ python ert-downloader.py [url]
 =======
 
 python ert-downloader.py https://www.ertflix.gr/xxxxxxxxxx/
+python ert-downloader.py alpha-hbbtv
 
 Απαιτήσεις
 ============
@@ -43,6 +45,7 @@ It supports the domains:
  - [x] ertflix.gr
  - [x] archive.ert.gr
  - [x] alphatv.gr
+ - [x] Alpha HbbTV / Digea (`alpha-hbbtv`, `digea`, `http://alpha.smart-tv-data.com/`)
  - [ ] skai.gr
  - [x] megatv.com
  - [x] star.gr
@@ -58,6 +61,7 @@ Example
 =======
 
 python ert-downloader.py https://www.ertflix.gr/xxxxxxxxxx/
+python ert-downloader.py alpha-hbbtv
 
 Dependencies
 ============
